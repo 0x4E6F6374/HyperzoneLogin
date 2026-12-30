@@ -26,6 +26,7 @@ import icu.h2l.api.db.InGameProfileCandidate
 import icu.h2l.api.log.warn
 import icu.h2l.login.auth.online.config.YggdrasilDebug
 import icu.h2l.api.profile.HyperZoneUserService
+import icu.h2l.api.profile.InGameProfileConflictException
 import icu.h2l.login.auth.online.config.EntryConfig
 import icu.h2l.login.auth.online.config.YggdrasilConfigLoader
 import icu.h2l.login.auth.online.credential.YggdrasilHyperZoneCredential
@@ -50,6 +51,7 @@ class YggdrasilCredentialService(
 
         val existingBoundProfileId = findBoundProfileIdByAuthenticatedEntry(result)
         if (existingBoundProfileId != null) {
+            trySyncOfficialNameOnLogin(existingBoundProfileId, result)
             return YggdrasilCredentialPreparation(
                 credentialToSubmit = yggdrasilCredential(
                     entryId = result.entryId,
@@ -106,6 +108,62 @@ class YggdrasilCredentialService(
                 suggestedProfileCreateUuid = profileResolveUuid
             )
         )
+    }
+
+    /**
+     * 仅当入口指向微软官方 SessionServer、开启了 `syncNameOnLogin` 与 UUID 透传，
+     * 且 `InGameProfile.uuid == result.profile.id` 时，才同步最新正版昵称。
+     * 冲突时记录警告并跳过，不阻断正常登录。
+     */
+    private fun trySyncOfficialNameOnLogin(
+        boundUserUUID: UUID,
+        result: YggdrasilAuthResult.Success,
+    ) {
+        val entryConfig = entryConfigManager.getConfigById(result.entryId) ?: return
+        if (!entryConfig.yggdrasil.syncNameOnLogin) {
+            return
+        }
+        if (!MojangOfficialProfileSupport.isMojangOfficialEntry(entryConfig)) {
+            warn {
+                "入口 ${result.entryId} 开启了 syncNameOnLogin，但 URL 不是微软官方 SessionServer，已忽略昵称同步"
+            }
+            return
+        }
+        if (!entryConfig.yggdrasil.passYggdrasilUuidToProfileResolve) {
+            warn {
+                "入口 ${result.entryId} 开启了 syncNameOnLogin，但未开启 passYggdrasilUuidToProfileResolve，已跳过昵称同步"
+            }
+            return
+        }
+
+        val officialUuid = result.profile.id
+        val latestName = result.profile.name.trim()
+        if (latestName.isEmpty()) {
+            return
+        }
+
+        val existing = userService.findInGameProfileByUuid(officialUuid) ?: return
+        if (existing.userUUID != boundUserUUID || existing.uuid != officialUuid) {
+            return
+        }
+        if (existing.name == latestName) {
+            return
+        }
+
+        try {
+            userService.renameInGameProfile(existing.id, latestName)
+            entryDatabaseHelper.updateEntryName(result.entryId, officialUuid, latestName)
+        } catch (conflict: InGameProfileConflictException) {
+            warn {
+                "正版昵称自动同步冲突，已跳过（不阻断登录）: userUUID=$boundUserUUID, uuid=$officialUuid, " +
+                    "oldName=${existing.name}, newName=$latestName, reason=${conflict.conflictReason}"
+            }
+        } catch (throwable: Throwable) {
+            warn {
+                "正版昵称自动同步失败，已跳过（不阻断登录）: userUUID=$boundUserUUID, uuid=$officialUuid, " +
+                    "reason=${throwable.message ?: throwable.javaClass.simpleName}"
+            }
+        }
     }
 
     fun findBoundProfileIdByAuthenticatedEntry(success: YggdrasilAuthResult.Success): UUID? {

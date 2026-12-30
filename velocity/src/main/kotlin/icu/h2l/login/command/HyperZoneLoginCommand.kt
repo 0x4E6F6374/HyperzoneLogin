@@ -123,6 +123,22 @@ class HyperZoneLoginCommand(
                                         }
                                 )
                         )
+                        .then(
+                            BrigadierCommand.literalArgumentBuilder("syncname")
+                                .executes { context ->
+                                    executeUserSyncName(context.source, null)
+                                }
+                                .then(
+                                    BrigadierCommand.requiredArgumentBuilder("userUUID", StringArgumentType.word())
+                                        .requires { source -> source.hasPermission(ADMIN_PERMISSION) }
+                                        .executes { context ->
+                                            executeUserSyncName(
+                                                context.source,
+                                                StringArgumentType.getString(context, "userUUID")
+                                            )
+                                        }
+                                )
+                        )
                 )
                 .then(
                     BrigadierCommand.literalArgumentBuilder("sync")
@@ -397,6 +413,93 @@ class HyperZoneLoginCommand(
                 HyperZoneMessagePlaceholder.text("target", target),
                 HyperZoneMessagePlaceholder.text("reason", throwable.message ?: "unknown"),
             )
+        }
+        return Command.SINGLE_SUCCESS
+    }
+
+    private fun executeUserSyncName(sender: CommandSource, rawUserUUID: String?): Int {
+        val main = HyperZoneLoginMain.getInstance()
+        val messages = main.messageService
+
+        val userUUID = if (rawUserUUID.isNullOrBlank()) {
+            if (sender !is Player) {
+                messages.send(sender, MessageKeys.HzlCommand.User.SYNC_NAME_CONSOLE_NEEDS_ID)
+                return Command.SINGLE_SUCCESS
+            }
+            val hyperZonePlayer = runCatching {
+                HyperZonePlayerManager.getByPlayer(sender)
+            }.getOrElse {
+                messages.send(sender, MessageKeys.Common.PLAYER_STATE_UNAVAILABLE)
+                return Command.SINGLE_SUCCESS
+            }
+            val user = main.userService.getAttachedUser(hyperZonePlayer)
+            if (user == null) {
+                messages.send(sender, MessageKeys.HzlCommand.User.NO_USER)
+                return Command.SINGLE_SUCCESS
+            }
+            user.id
+        } else {
+            runCatching { UUID.fromString(rawUserUUID.trim()) }.getOrElse {
+                messages.send(
+                    sender,
+                    MessageKeys.HzlCommand.User.SYNC_NAME_INVALID_ID,
+                    HyperZoneMessagePlaceholder.text("user_uuid", rawUserUUID),
+                )
+                return Command.SINGLE_SUCCESS
+            }
+        }
+
+        if (main.userService.getUser(userUUID) == null) {
+            messages.send(
+                sender,
+                MessageKeys.HzlCommand.User.SYNC_NAME_NOT_FOUND,
+                HyperZoneMessagePlaceholder.text("user_uuid", userUUID),
+            )
+            return Command.SINGLE_SUCCESS
+        }
+
+        messages.send(sender, MessageKeys.HzlCommand.User.SYNC_NAME_STARTED)
+        java.util.concurrent.CompletableFuture.runAsync {
+            val result = try {
+                main.inGameProfileSyncService.syncOfficialNames(userUUID)
+            } catch (throwable: Throwable) {
+                messages.send(
+                    sender,
+                    MessageKeys.HzlCommand.User.SYNC_NAME_FAILED,
+                    HyperZoneMessagePlaceholder.text("reason", throwable.message ?: "unknown"),
+                )
+                return@runAsync
+            }
+
+            messages.send(
+                sender,
+                MessageKeys.HzlCommand.User.SYNC_NAME_RESULT,
+                HyperZoneMessagePlaceholder.text("scanned", result.scanned),
+                HyperZoneMessagePlaceholder.text("updated", result.updated),
+                HyperZoneMessagePlaceholder.text("unchanged", result.unchanged),
+                HyperZoneMessagePlaceholder.text("skipped", result.skipped),
+                HyperZoneMessagePlaceholder.text("conflicts", result.conflicts.size),
+            )
+            result.conflicts.forEach { conflict ->
+                messages.send(
+                    sender,
+                    MessageKeys.HzlCommand.User.SYNC_NAME_CONFLICT,
+                    HyperZoneMessagePlaceholder.text("entry", conflict.candidate.entryId),
+                    HyperZoneMessagePlaceholder.text("name", conflict.candidate.latestName),
+                    HyperZoneMessagePlaceholder.text("uuid", conflict.candidate.uuid),
+                    HyperZoneMessagePlaceholder.text("reason", conflict.reason),
+                )
+            }
+            result.failures.forEach { failure ->
+                messages.send(
+                    sender,
+                    MessageKeys.HzlCommand.User.SYNC_NAME_QUERY_FAILURE,
+                    HyperZoneMessagePlaceholder.text("reason", failure),
+                )
+            }
+            if (result.updated > 0) {
+                messages.send(sender, MessageKeys.HzlCommand.User.SYNC_NAME_RELOGIN_HINT)
+            }
         }
         return Command.SINGLE_SUCCESS
     }

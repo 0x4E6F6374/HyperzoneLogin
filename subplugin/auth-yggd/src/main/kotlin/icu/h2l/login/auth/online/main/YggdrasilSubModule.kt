@@ -34,6 +34,7 @@ import icu.h2l.login.auth.online.config.YggdrasilDebug
 import icu.h2l.login.auth.online.db.EntryDatabaseHelper
 import icu.h2l.login.auth.online.db.EntryTableManager
 import icu.h2l.login.auth.online.listener.AuthListener
+import icu.h2l.login.auth.online.listener.MojangNameRefreshListener
 import icu.h2l.login.auth.online.listener.YggdrasilProfileLookupListener
 import icu.h2l.login.auth.online.manager.EntryConfigManager
 import icu.h2l.login.auth.online.manager.YggdrasilAuthModule
@@ -102,6 +103,13 @@ class YggdrasilSubModule : HyperSubModule {
                 entryConfigManager = entryConfigManager,
                 entryDatabaseHelper = entryDatabaseHelper,
                 userService = userService,
+            )
+        )
+        proxy.eventManager.register(
+            api,
+            MojangNameRefreshListener(
+                entryConfigManager = entryConfigManager,
+                entryDatabaseHelper = entryDatabaseHelper,
             )
         )
 

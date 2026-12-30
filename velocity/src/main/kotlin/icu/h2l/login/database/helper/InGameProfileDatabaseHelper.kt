@@ -118,6 +118,24 @@ class InGameProfileDatabaseHelper(
     }
 
     /**
+     * 仅更新指定 InGameProfile 的 `name` 与 `name_lower`，不修改 `uuid` / `user_uuid`。
+     *
+     * 供受控的正版昵称同步流程调用；冲突检查由 [icu.h2l.login.profile.VelocityHyperZoneUserService] 显式完成。
+     *
+     * @return 是否实际更新了记录（记录不存在时返回 `false`）
+     */
+    fun updateName(id: UUID, newName: String): Boolean {
+        val normalizedName = newName.trim()
+        val normalizedLower = normalizedName.lowercase(Locale.ROOT)
+        return manager.executeTransaction {
+            table.update({ table.id eq id }) {
+                it[name] = normalizedName
+                it[nameLower] = normalizedLower
+            } > 0
+        }
+    }
+
+    /**
      * 将指定 User 名下的全部 InGameProfile 迁移到另一个 User。
      *
      * 只更新 `user_uuid`，不修改 `name` / `uuid`。UUID 在整张表中全局唯一，

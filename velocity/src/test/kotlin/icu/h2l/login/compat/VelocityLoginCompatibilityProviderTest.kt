@@ -221,6 +221,77 @@ class VelocityLoginCompatibilityProviderTest {
         assertSame(boom, thrown)
     }
 
+    interface FakeRegisteredServer
+    class FakeVelocityRegisteredServer : FakeRegisteredServer
+
+    class OfficialConnectionRequestResultsStub {
+        companion object {
+            @JvmStatic
+            fun successful(server: FakeRegisteredServer): String = "official:${server.javaClass.simpleName}"
+        }
+    }
+
+    class CtdConnectionRequestResultsStub {
+        companion object {
+            @JvmStatic
+            fun successful(server: FakeVelocityRegisteredServer): String = "ctd:${server.javaClass.simpleName}"
+        }
+    }
+
+    class MissingConnectionRequestResultsStub
+
+    class NullConnectionRequestResultsStub {
+        companion object {
+            @JvmStatic
+            fun successful(server: FakeRegisteredServer): String? = null
+        }
+    }
+
+    @Test
+    fun `connectionRequestSuccessful supports both Official RegisteredServer and CTD VelocityRegisteredServer`() {
+        val server = FakeVelocityRegisteredServer()
+
+        val officialMethod = VelocityLoginCompatibilityProvider.resolveConnectionRequestSuccessfulMethod(
+            resultsClass = OfficialConnectionRequestResultsStub::class.java,
+            registeredServerClass = FakeRegisteredServer::class.java,
+            velocityRegisteredServerClass = FakeVelocityRegisteredServer::class.java,
+        )
+        assertEquals(
+            "official:FakeVelocityRegisteredServer",
+            VelocityLoginCompatibilityProvider.invokeConnectionRequestSuccessful(officialMethod, server),
+        )
+
+        val ctdMethod = VelocityLoginCompatibilityProvider.resolveConnectionRequestSuccessfulMethod(
+            resultsClass = CtdConnectionRequestResultsStub::class.java,
+            registeredServerClass = FakeRegisteredServer::class.java,
+            velocityRegisteredServerClass = FakeVelocityRegisteredServer::class.java,
+        )
+        assertEquals(
+            "ctd:FakeVelocityRegisteredServer",
+            VelocityLoginCompatibilityProvider.invokeConnectionRequestSuccessful(ctdMethod, server),
+        )
+    }
+
+    @Test
+    fun `connectionRequestSuccessful fails loudly on missing method or null return`() {
+        assertFailsWith<UnsupportedOperationException> {
+            VelocityLoginCompatibilityProvider.resolveConnectionRequestSuccessfulMethod(
+                resultsClass = MissingConnectionRequestResultsStub::class.java,
+                registeredServerClass = FakeRegisteredServer::class.java,
+                velocityRegisteredServerClass = FakeVelocityRegisteredServer::class.java,
+            )
+        }
+
+        val nullMethod = VelocityLoginCompatibilityProvider.resolveConnectionRequestSuccessfulMethod(
+            resultsClass = NullConnectionRequestResultsStub::class.java,
+            registeredServerClass = FakeRegisteredServer::class.java,
+            velocityRegisteredServerClass = FakeVelocityRegisteredServer::class.java,
+        )
+        assertFailsWith<IllegalStateException> {
+            VelocityLoginCompatibilityProvider.invokeConnectionRequestSuccessful(nullMethod, FakeVelocityRegisteredServer())
+        }
+    }
+
     @Test
     fun `resolve fails fast for missing or incompatible methods`() {
         assertFailsWith<UnsupportedOperationException> {

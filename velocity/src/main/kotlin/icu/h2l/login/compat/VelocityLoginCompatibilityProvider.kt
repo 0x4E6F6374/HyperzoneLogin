@@ -21,8 +21,11 @@
 
 package icu.h2l.login.compat
 
+import com.velocitypowered.api.proxy.server.RegisteredServer
 import com.velocitypowered.proxy.VelocityServer
 import com.velocitypowered.proxy.connection.client.ConnectedPlayer
+import com.velocitypowered.proxy.connection.util.ConnectionRequestResults
+import com.velocitypowered.proxy.server.VelocityRegisteredServer
 import org.slf4j.LoggerFactory
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
@@ -51,13 +54,74 @@ internal object VelocityLoginCompatibilityProvider {
     @Volatile
     private var cachedBinding: CachedBinding? = null
 
+    @Volatile
+    private var cachedSuccessfulResultMethod: Method? = null
+
     val current: VelocityLoginCompatibility = DispatchingVelocityLoginCompatibility
 
     /**
      * 在插件启动期主动探测并校验当前代理实现，确保不兼容的 Velocity / Velocity-CTD 在开服时立即暴露。
      */
     fun verify(server: VelocityServer): VelocityLoginRuntimeMode {
+        resolveConnectionRequestSuccessfulMethod()
         return bindingFor(server).mode
+    }
+
+    /**
+     * 兼容调用 `ConnectionRequestResults.successful(...)`：
+     * - Official Velocity 参数类型为 `RegisteredServer`；
+     * - Velocity-CTD 参数类型为 `VelocityRegisteredServer`。
+     */
+    fun connectionRequestSuccessful(server: VelocityRegisteredServer): ConnectionRequestResults.Impl {
+        val method = cachedSuccessfulResultMethod ?: synchronized(this) {
+            cachedSuccessfulResultMethod ?: resolveConnectionRequestSuccessfulMethod().also {
+                cachedSuccessfulResultMethod = it
+            }
+        }
+        return invokeConnectionRequestSuccessful(method, server) as ConnectionRequestResults.Impl
+    }
+
+    internal fun resolveConnectionRequestSuccessfulMethod(
+        resultsClass: Class<*> = ConnectionRequestResults::class.java,
+        registeredServerClass: Class<*> = RegisteredServer::class.java,
+        velocityRegisteredServerClass: Class<*> = VelocityRegisteredServer::class.java,
+    ): Method {
+        val candidates = listOf(registeredServerClass, velocityRegisteredServerClass).distinct()
+        for (paramType in candidates) {
+            val method = runCatching {
+                resultsClass.getMethod("successful", paramType)
+            }.getOrNull() ?: continue
+            if (Modifier.isStatic(method.modifiers) && Modifier.isPublic(method.modifiers)) {
+                return method
+            }
+        }
+        val available = resultsClass.declaredMethods
+            .filter { it.name == "successful" }
+            .joinToString(", ") { formatMethodSignature(it) }
+            .ifEmpty { "<none>" }
+        throw UnsupportedOperationException(
+            "No compatible public static ${resultsClass.name}#successful(...) found for " +
+                "${registeredServerClass.simpleName} or ${velocityRegisteredServerClass.simpleName}. " +
+                "Candidates: [$available]",
+        )
+    }
+
+    internal fun invokeConnectionRequestSuccessful(method: Method, server: Any): Any {
+        val rawResult = try {
+            method.invoke(null, server)
+        } catch (ex: InvocationTargetException) {
+            val cause = ex.targetException ?: ex
+            throw if (cause is RuntimeException || cause is Error) {
+                cause
+            } else {
+                IllegalStateException("Failed to invoke ConnectionRequestResults.successful", cause)
+            }
+        } catch (ex: ReflectiveOperationException) {
+            throw IllegalStateException("Failed to invoke ConnectionRequestResults.successful", ex)
+        }
+        return rawResult ?: throw IllegalStateException(
+            "${method.declaringClass.name}#successful(${method.parameterTypes.firstOrNull()?.simpleName ?: ""}) returned null",
+        )
     }
 
     /**

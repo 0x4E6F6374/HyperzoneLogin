@@ -29,8 +29,8 @@ import java.util.concurrent.CompletableFuture
  * 官方 Velocity 与 Velocity-CTD 的登录/注册兼容差异入口。
  *
  * 运行时由 [VelocityLoginCompatibilityProvider] 统一探测并绑定：
- * - 官方 Velocity：`boolean registerConnection(ConnectedPlayer)`，无 `finalizeLogin` 钩子；
- * - Velocity-CTD：`CompletableFuture<Boolean> registerConnection(ConnectedPlayer)` + `PlayerRegistry.finalizeLogin(ConnectedPlayer)`。
+ * - 官方 Velocity：`boolean registerConnection(ConnectedPlayer)`，无 `finalizeLogin` 钩子，`ConnectionRequestResults.successful(RegisteredServer)`；
+ * - Velocity-CTD：`CompletableFuture<Boolean> registerConnection(ConnectedPlayer)` + `PlayerRegistry.finalizeLogin(ConnectedPlayer)`，`ConnectionRequestResults.successful(VelocityRegisteredServer)`。
  *
  * @HZL-COMPAT[26.4]
  * 升级任意一方（或两者版本不一致）时，核对 `VelocityLoginCompatibilityProvider` 的探测签名、

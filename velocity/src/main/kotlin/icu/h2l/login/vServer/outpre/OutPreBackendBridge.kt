@@ -35,6 +35,7 @@ import com.velocitypowered.proxy.protocol.packet.ServerLoginPacket
 import com.velocitypowered.proxy.protocol.packet.config.FinishedUpdatePacket
 import com.velocitypowered.proxy.server.VelocityRegisteredServer
 import icu.h2l.login.HyperZoneLoginMain
+import icu.h2l.login.compat.VelocityLoginCompatibilityProvider
 import icu.h2l.login.reflect.VelocityInternalAccess
 import icu.h2l.login.vServer.outpre.handler.bridge.OutPreBackendBridgeSessionHandler
 import io.netty.channel.ChannelFutureListener
@@ -207,7 +208,7 @@ class OutPreBackendBridge(
         // Entering a new login/config round always clears stale ack state.
         awaitingClientConfigurationAck = false
         updatePhase(if (usesConfigurationPhase) Phase.CONFIG else Phase.LOGIN)
-        connectFuture.complete(ConnectionRequestResults.successful(registeredServer))
+        connectFuture.complete(VelocityLoginCompatibilityProvider.connectionRequestSuccessful(registeredServer))
     }
 
     fun markAwaitingClientConfigurationAck() {

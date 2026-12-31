@@ -21,8 +21,13 @@
 
 package icu.h2l.login.compat
 
+import com.velocitypowered.api.proxy.server.RegisteredServer
+import com.velocitypowered.api.util.GameProfile
 import com.velocitypowered.proxy.VelocityServer
+import com.velocitypowered.proxy.connection.ConnectionType
 import com.velocitypowered.proxy.connection.client.ConnectedPlayer
+import com.velocitypowered.proxy.connection.util.ConnectionRequestResults
+import com.velocitypowered.proxy.server.VelocityRegisteredServer
 import org.slf4j.LoggerFactory
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
@@ -51,13 +56,191 @@ internal object VelocityLoginCompatibilityProvider {
     @Volatile
     private var cachedBinding: CachedBinding? = null
 
+    @Volatile
+    private var cachedSuccessfulResultMethod: Method? = null
+
+    @Volatile
+    private var cachedForwardingModeMethod: Method? = null
+
+    @Volatile
+    private var cachedAddTokensMethod: Method? = null
+
     val current: VelocityLoginCompatibility = DispatchingVelocityLoginCompatibility
 
     /**
      * 在插件启动期主动探测并校验当前代理实现，确保不兼容的 Velocity / Velocity-CTD 在开服时立即暴露。
      */
     fun verify(server: VelocityServer): VelocityLoginRuntimeMode {
+        resolveConnectionRequestSuccessfulMethod()
+        val forwardingModeMethod = resolvePlayerInfoForwardingModeMethod(server.configuration.javaClass)
+        cachedForwardingModeMethod = forwardingModeMethod
+        cachedAddTokensMethod = resolveAddGameProfileTokensMethod(
+            connectionTypeClass = ConnectionType::class.java,
+            forwardingModeClass = forwardingModeMethod.returnType,
+        )
         return bindingFor(server).mode
+    }
+
+    /**
+     * 兼容调用 `ConnectionType.addGameProfileTokensIfRequired(GameProfile, PlayerInfoForwarding)`：
+     * - Official Velocity：`com.velocitypowered.proxy.config.PlayerInfoForwarding`；
+     * - Velocity-CTD：`com.velocitypowered.api.proxy.server.PlayerInfoForwarding`。
+     */
+    fun addGameProfileTokensIfRequired(
+        server: VelocityServer,
+        connectionType: ConnectionType,
+        profile: GameProfile,
+    ): GameProfile {
+        val configuration = server.configuration
+        val forwardingModeMethod = cachedForwardingModeMethod ?: synchronized(this) {
+            cachedForwardingModeMethod ?: resolvePlayerInfoForwardingModeMethod(configuration.javaClass).also {
+                cachedForwardingModeMethod = it
+            }
+        }
+        val addTokensMethod = cachedAddTokensMethod ?: synchronized(this) {
+            cachedAddTokensMethod ?: resolveAddGameProfileTokensMethod(
+                connectionTypeClass = ConnectionType::class.java,
+                forwardingModeClass = forwardingModeMethod.returnType,
+            ).also {
+                cachedAddTokensMethod = it
+            }
+        }
+        return invokeAddGameProfileTokensIfRequired(
+            forwardingModeMethod = forwardingModeMethod,
+            addTokensMethod = addTokensMethod,
+            configuration = configuration,
+            connectionType = connectionType,
+            profile = profile,
+        ) as GameProfile
+    }
+
+    internal fun resolvePlayerInfoForwardingModeMethod(configurationClass: Class<*>): Method {
+        val method = findRequiredInstanceMethod(
+            owner = configurationClass,
+            name = "getPlayerInfoForwardingMode",
+            parameterTypes = emptyArray(),
+            context = "Velocity login compatibility requires ${configurationClass.name}#getPlayerInfoForwardingMode()",
+        )
+        if (method.returnType == Void.TYPE || method.returnType.isPrimitive) {
+            throw UnsupportedOperationException(
+                "${configurationClass.name}#getPlayerInfoForwardingMode() returned unsupported type ${method.returnType.name}",
+            )
+        }
+        return method
+    }
+
+    internal fun resolveAddGameProfileTokensMethod(
+        connectionTypeClass: Class<*>,
+        forwardingModeClass: Class<*>,
+        profileClass: Class<*> = GameProfile::class.java,
+    ): Method {
+        val method = findRequiredInstanceMethod(
+            owner = connectionTypeClass,
+            name = "addGameProfileTokensIfRequired",
+            parameterTypes = arrayOf(profileClass, forwardingModeClass),
+            context = "Velocity login compatibility requires ${connectionTypeClass.name}#addGameProfileTokensIfRequired(${profileClass.simpleName}, ${forwardingModeClass.name})",
+        )
+        if (method.returnType != profileClass && !profileClass.isAssignableFrom(method.returnType)) {
+            throw UnsupportedOperationException(
+                "${connectionTypeClass.name}#addGameProfileTokensIfRequired returned unsupported type ${method.returnType.name}; expected ${profileClass.name}",
+            )
+        }
+        return method
+    }
+
+    internal fun invokeAddGameProfileTokensIfRequired(
+        forwardingModeMethod: Method,
+        addTokensMethod: Method,
+        configuration: Any,
+        connectionType: Any,
+        profile: Any,
+    ): Any {
+        val forwardingMode = try {
+            forwardingModeMethod.invoke(configuration)
+        } catch (ex: InvocationTargetException) {
+            throw unwrapOrWrap(ex, "Failed to invoke getPlayerInfoForwardingMode()")
+        } catch (ex: ReflectiveOperationException) {
+            throw IllegalStateException("Failed to invoke getPlayerInfoForwardingMode()", ex)
+        } ?: throw IllegalStateException(
+            "${forwardingModeMethod.declaringClass.name}#getPlayerInfoForwardingMode() returned null",
+        )
+
+        val result = try {
+            addTokensMethod.invoke(connectionType, profile, forwardingMode)
+        } catch (ex: InvocationTargetException) {
+            throw unwrapOrWrap(ex, "Failed to invoke addGameProfileTokensIfRequired")
+        } catch (ex: ReflectiveOperationException) {
+            throw IllegalStateException("Failed to invoke addGameProfileTokensIfRequired", ex)
+        }
+        return result ?: throw IllegalStateException(
+            "${addTokensMethod.declaringClass.name}#addGameProfileTokensIfRequired returned null",
+        )
+    }
+
+    private fun unwrapOrWrap(ex: InvocationTargetException, context: String): Throwable {
+        val cause = ex.targetException ?: ex
+        return if (cause is RuntimeException || cause is Error) {
+            cause
+        } else {
+            IllegalStateException(context, cause)
+        }
+    }
+
+    /**
+     * 兼容调用 `ConnectionRequestResults.successful(...)`：
+     * - Official Velocity 参数类型为 `RegisteredServer`；
+     * - Velocity-CTD 参数类型为 `VelocityRegisteredServer`。
+     */
+    fun connectionRequestSuccessful(server: VelocityRegisteredServer): ConnectionRequestResults.Impl {
+        val method = cachedSuccessfulResultMethod ?: synchronized(this) {
+            cachedSuccessfulResultMethod ?: resolveConnectionRequestSuccessfulMethod().also {
+                cachedSuccessfulResultMethod = it
+            }
+        }
+        return invokeConnectionRequestSuccessful(method, server) as ConnectionRequestResults.Impl
+    }
+
+    internal fun resolveConnectionRequestSuccessfulMethod(
+        resultsClass: Class<*> = ConnectionRequestResults::class.java,
+        registeredServerClass: Class<*> = RegisteredServer::class.java,
+        velocityRegisteredServerClass: Class<*> = VelocityRegisteredServer::class.java,
+    ): Method {
+        val candidates = listOf(registeredServerClass, velocityRegisteredServerClass).distinct()
+        for (paramType in candidates) {
+            val method = runCatching {
+                resultsClass.getMethod("successful", paramType)
+            }.getOrNull() ?: continue
+            if (Modifier.isStatic(method.modifiers) && Modifier.isPublic(method.modifiers)) {
+                return method
+            }
+        }
+        val available = resultsClass.declaredMethods
+            .filter { it.name == "successful" }
+            .joinToString(", ") { formatMethodSignature(it) }
+            .ifEmpty { "<none>" }
+        throw UnsupportedOperationException(
+            "No compatible public static ${resultsClass.name}#successful(...) found for " +
+                "${registeredServerClass.simpleName} or ${velocityRegisteredServerClass.simpleName}. " +
+                "Candidates: [$available]",
+        )
+    }
+
+    internal fun invokeConnectionRequestSuccessful(method: Method, server: Any): Any {
+        val rawResult = try {
+            method.invoke(null, server)
+        } catch (ex: InvocationTargetException) {
+            val cause = ex.targetException ?: ex
+            throw if (cause is RuntimeException || cause is Error) {
+                cause
+            } else {
+                IllegalStateException("Failed to invoke ConnectionRequestResults.successful", cause)
+            }
+        } catch (ex: ReflectiveOperationException) {
+            throw IllegalStateException("Failed to invoke ConnectionRequestResults.successful", ex)
+        }
+        return rawResult ?: throw IllegalStateException(
+            "${method.declaringClass.name}#successful(${method.parameterTypes.firstOrNull()?.simpleName ?: ""}) returned null",
+        )
     }
 
     /**

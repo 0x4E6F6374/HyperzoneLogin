@@ -493,17 +493,11 @@ class OutPreAuthSessionHandler(
     //    激活入口点
     override fun activated() {
 //        LEGACY的话需要添加额外的 IS_FORGE_CLIENT_PROPERTY 我们先不管
-        profile = try {
-            mcConnection.type.addGameProfileTokensIfRequired(
-                profile,
-                server.configuration.playerInfoForwardingMode,
-            )
-        } catch (e: NoSuchMethodError) {
-            debugOutPreTrace {
-                "profile addGameProfileTokensIfRequired failed, maybe using Velocity-CTD"
-            }
-            profile
-        }
+        profile = VelocityLoginCompatibilityProvider.addGameProfileTokensIfRequired(
+            server = server,
+            connectionType = mcConnection.type,
+            profile = profile,
+        )
         debugOutPreTrace {
             "outpre.handler.activated channel=${mcConnection.channel.id()} initialProfile=${
                 describeGameProfileBrief(

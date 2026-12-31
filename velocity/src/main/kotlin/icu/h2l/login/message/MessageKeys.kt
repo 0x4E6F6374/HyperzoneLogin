@@ -107,6 +107,15 @@ object MessageKeys {
             const val ENTRY_ACTIVE = "hzl.user.entry-active"
             const val NOT_FOUND = "hzl.user.not-found"
             const val SWITCHED = "hzl.user.switched"
+            const val SYNC_NAME_STARTED = "hzl.user.syncname.started"
+            const val SYNC_NAME_CONSOLE_NEEDS_ID = "hzl.user.syncname.console-needs-id"
+            const val SYNC_NAME_INVALID_ID = "hzl.user.syncname.invalid-id"
+            const val SYNC_NAME_NOT_FOUND = "hzl.user.syncname.not-found"
+            const val SYNC_NAME_FAILED = "hzl.user.syncname.failed"
+            const val SYNC_NAME_RESULT = "hzl.user.syncname.result"
+            const val SYNC_NAME_CONFLICT = "hzl.user.syncname.conflict"
+            const val SYNC_NAME_QUERY_FAILURE = "hzl.user.syncname.query-failure"
+            const val SYNC_NAME_RELOGIN_HINT = "hzl.user.syncname.relogin-hint"
         }
 
         object Sync {

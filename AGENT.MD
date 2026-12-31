@@ -326,15 +326,15 @@ if (existing == null) {
 - 禁止把 `channel` / `channel_entry` / `channel_account_id` 写入 `InGameProfile` 表；渠道来源属于渠道模块自己的账号表或临时候选；
 - 多个渠道返回相同 UUID/名称时必须复用同一条 InGameProfile，而不是按渠道重复建行；
 - UUID 在整个 InGameProfile 表中全局唯一，同一个 User 内也不允许重复；
-- UUID 相同但名称不同视为“改名”，必须由玩家显式手动操作，登录流程不得自动改名；
+- UUID 相同但名称不同视为“改名”，必须由玩家显式手动操作，或仅在微软官方 SessionServer 正版入口显式开启 `syncNameOnLogin` 且 `InGameProfile.uuid == 正版 UUID` 时同步，禁止其他渠道在登录流程中自动改名；
 - 渠道游戏内身份只能由核心内部根据已提交凭证推导，不得开放外部提交入口；
 - 禁止在 API 中提供 `submitInGameProfileCandidate(...)`、`LoginHandleResult.inGameProfileCandidate` 等模块可写入候选的通道；
 - 模块只允许提交认证凭证；凭证中的认证名称/UUID 仅作为认证事实，由核心自行转换为内部候选；
 - 只有在 HZL User 确定后，才允许按 UUID 显式执行 `find`，不存在时才 `create`；
-- 已存在的记录禁止更新其 `name` / `uuid`，按 UUID 命中后直接复用；
+- 已存在的记录默认禁止在登录流程更新其 `name` / `uuid`，按 UUID 命中后直接复用；
 - 登录阶段不校验渠道名称与内部记录是否一致；只要认证成功，必须允许玩家继续进入游戏；
-- 名称/UUID 的变更只能由玩家显式手动操作（相关命令当前未实现），不得由登录流程隐式完成；
-- 禁止提供可修改 `name` / `uuid` 的通用 `updateInGameProfile(...)`；
+- 名称同步仅允许通过受控的 `renameInGameProfile(id, newName)`（仅更新 `name`/`name_lower`，严禁修改 `uuid`，且必须校验跨账号重名冲突）完成；显式入口为 `/hzl user syncname`，可选自动入口为微软官方入口的 `syncNameOnLogin`（默认关闭）。
+- 禁止提供可同时修改 `name` / `uuid` 的通用 `updateInGameProfile(...)`；
 - 禁止由 Credential 或 attach 流程隐式决定使用哪一条 InGameProfile。
 
 ### attach / bind

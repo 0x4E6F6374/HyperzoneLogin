@@ -49,6 +49,10 @@ class EntryConfig {
         @Comment("config.entry.yggdrasil.pass-uuid")
         var passYggdrasilUuidToProfileResolve: Boolean = true
 
+        // 仅微软官方 SessionServer 入口生效：登录验证通过且 UUID 一致时同步最新正版昵称
+        @Comment("config.entry.yggdrasil.sync-name-on-login")
+        var syncNameOnLogin: Boolean = false
+
         // 验证请求超时时间（毫秒）
         @Comment("config.entry.yggdrasil.timeout")
         var timeout: Int = 10000

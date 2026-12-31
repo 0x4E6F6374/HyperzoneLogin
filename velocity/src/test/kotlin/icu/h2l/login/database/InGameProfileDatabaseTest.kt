@@ -272,6 +272,40 @@ class InGameProfileDatabaseTest {
         }
     }
 
+    @Test
+    fun `renameInGameProfile updates name and name_lower without changing uuid`() {
+        withDatabase { context ->
+            val gameUuid = UUID.randomUUID()
+            val user = context.service.createUser("OldName", gameUuid)
+            val original = context.service.getActiveInGameProfile(user.id)!!
+
+            val renamed = context.service.renameInGameProfile(original.id, "NewName")
+            assertEquals("NewName", renamed.name)
+            assertEquals(gameUuid, renamed.uuid)
+            assertEquals(user.id, context.service.getUserByName("NewName")?.id)
+            assertNull(context.service.getUserByName("OldName"))
+            assertEquals(user.id, context.service.getUserByGameUuid(gameUuid)?.id)
+        }
+    }
+
+    @Test
+    fun `renameInGameProfile allows case-only rename and rejects conflict with another user`() {
+        withDatabase { context ->
+            val alice = context.service.createUser("steve", UUID.randomUUID())
+            val bob = context.service.createUser("Bob", UUID.randomUUID())
+            val aliceProfile = context.service.getActiveInGameProfile(alice.id)!!
+
+            val caseRenamed = context.service.renameInGameProfile(aliceProfile.id, "Steve")
+            assertEquals("Steve", caseRenamed.name)
+
+            assertThrows(InGameProfileConflictException::class.java) {
+                context.service.renameInGameProfile(aliceProfile.id, "bob")
+            }
+            assertEquals("Steve", context.service.getInGameProfile(aliceProfile.id)?.name)
+            assertEquals("Bob", context.service.getActiveInGameProfile(bob.id)?.name)
+        }
+    }
+
     private fun withDatabase(
         block: (TestContext) -> Unit,
     ) {

@@ -193,6 +193,17 @@ interface HyperZoneUserService {
     }
 
     /**
+     * 受控更新指定游戏内身份的显示名称（仅修改 `name` 与 `name_lower`，不修改 `uuid` / `user_uuid`）。
+     *
+     * 若名称为空则抛出 [IllegalArgumentException]；若记录不存在则抛出 [IllegalStateException]；
+     * 若新名称（忽略大小写）已被其他 User 或同 User 下的另一条身份记录占用，必须抛出 [InGameProfileConflictException]。
+     * 若名称未变化，直接返回原记录，不写库。
+     */
+    fun renameInGameProfile(inGameProfileId: UUID, newName: String): InGameProfile {
+        throw UnsupportedOperationException("HyperZoneUserService.renameInGameProfile is not supported")
+    }
+
+    /**
      * 将一个 HZL User 聚合到另一个 User。
      *
      * 合并方向是 `source -> target`：source 的全部 InGameProfile 与绑定码会迁移到 target，

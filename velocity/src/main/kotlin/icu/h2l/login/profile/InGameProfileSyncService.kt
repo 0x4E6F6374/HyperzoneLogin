@@ -24,6 +24,7 @@ package icu.h2l.login.profile
 import com.velocitypowered.api.proxy.ProxyServer
 import icu.h2l.api.db.InGameProfileCandidate
 import icu.h2l.api.event.profile.InGameProfileLookupEvent
+import icu.h2l.api.event.profile.InGameProfileNameRefreshEvent
 import icu.h2l.api.profile.InGameProfileConflictException
 import java.util.*
 
@@ -47,6 +48,20 @@ class InGameProfileSyncService(
         val added: Int,
         val existing: Int,
         val conflicts: List<Conflict>,
+    )
+
+    data class NameSyncConflict(
+        val candidate: InGameProfileNameRefreshEvent.RefreshCandidate,
+        val reason: String,
+    )
+
+    data class NameSyncResult(
+        val scanned: Int,
+        val updated: Int,
+        val unchanged: Int,
+        val skipped: Int,
+        val conflicts: List<NameSyncConflict>,
+        val failures: List<String>,
     )
 
     fun addMissingInGameProfiles(userUUID: UUID): Result {
@@ -96,6 +111,65 @@ class InGameProfileSyncService(
             added = added,
             existing = existing,
             conflicts = conflicts,
+        )
+    }
+
+    /**
+     * 仅同步微软正版验证渠道返回的最新昵称。
+     *
+     * 严格校验 `InGameProfile.uuid == candidate.uuid` 且归属当前 [userUUID]，
+     * 仅更新 `name` / `name_lower`，不修改 `uuid`。
+     */
+    fun syncOfficialNames(userUUID: UUID): NameSyncResult {
+        userService.getUser(userUUID)
+            ?: throw IllegalStateException("未找到 User: $userUUID")
+
+        val event = InGameProfileNameRefreshEvent(userUUID)
+        proxy.eventManager.fire(event).join()
+
+        val candidates = event.candidates()
+            .distinctBy { "${it.channel}|${it.entryId}|${it.uuid}" }
+
+        var updated = 0
+        var unchanged = 0
+        var skipped = 0
+        val conflicts = mutableListOf<NameSyncConflict>()
+
+        candidates.forEach { candidate ->
+            val current = userService.findInGameProfileByUuid(candidate.uuid)
+            if (current == null || current.userUUID != userUUID || current.uuid != candidate.uuid) {
+                skipped++
+                return@forEach
+            }
+            val latestName = candidate.latestName.trim()
+            if (latestName.isEmpty()) {
+                conflicts += NameSyncConflict(candidate, "正版接口返回空昵称")
+                return@forEach
+            }
+            if (current.name == latestName) {
+                unchanged++
+                return@forEach
+            }
+            try {
+                userService.renameInGameProfile(current.id, latestName)
+                candidate.onRenamed?.invoke(latestName)
+                updated++
+            } catch (throwable: InGameProfileConflictException) {
+                conflicts += NameSyncConflict(candidate, throwable.conflictReason)
+            } catch (throwable: IllegalArgumentException) {
+                conflicts += NameSyncConflict(candidate, throwable.message ?: "昵称无效")
+            } catch (throwable: IllegalStateException) {
+                conflicts += NameSyncConflict(candidate, throwable.message ?: "同步失败")
+            }
+        }
+
+        return NameSyncResult(
+            scanned = candidates.size,
+            updated = updated,
+            unchanged = unchanged,
+            skipped = skipped,
+            conflicts = conflicts,
+            failures = event.failures(),
         )
     }
 }

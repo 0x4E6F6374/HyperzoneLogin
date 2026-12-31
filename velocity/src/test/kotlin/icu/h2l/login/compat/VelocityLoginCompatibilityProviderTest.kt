@@ -292,6 +292,81 @@ class VelocityLoginCompatibilityProviderTest {
         }
     }
 
+    enum class OfficialForwardingMode { MODERN }
+    enum class CtdForwardingMode { MODERN }
+    class FakeProfile(val name: String)
+
+    class OfficialConfigStub {
+        fun getPlayerInfoForwardingMode(): OfficialForwardingMode = OfficialForwardingMode.MODERN
+    }
+
+    class CtdConfigStub {
+        fun getPlayerInfoForwardingMode(): CtdForwardingMode = CtdForwardingMode.MODERN
+    }
+
+    class OfficialConnectionTypeStub {
+        fun addGameProfileTokensIfRequired(profile: FakeProfile, forwardingType: OfficialForwardingMode): FakeProfile {
+            return FakeProfile("${profile.name}:official:${forwardingType.name}")
+        }
+    }
+
+    class CtdConnectionTypeStub {
+        fun addGameProfileTokensIfRequired(profile: FakeProfile, forwardingType: CtdForwardingMode): FakeProfile {
+            return FakeProfile("${profile.name}:ctd:${forwardingType.name}")
+        }
+    }
+
+    @Test
+    fun `addGameProfileTokensIfRequired supports distinct PlayerInfoForwarding enum types`() {
+        val officialModeMethod = VelocityLoginCompatibilityProvider.resolvePlayerInfoForwardingModeMethod(
+            OfficialConfigStub::class.java,
+        )
+        val officialAddTokensMethod = VelocityLoginCompatibilityProvider.resolveAddGameProfileTokensMethod(
+            connectionTypeClass = OfficialConnectionTypeStub::class.java,
+            forwardingModeClass = officialModeMethod.returnType,
+            profileClass = FakeProfile::class.java,
+        )
+        val officialResult = VelocityLoginCompatibilityProvider.invokeAddGameProfileTokensIfRequired(
+            forwardingModeMethod = officialModeMethod,
+            addTokensMethod = officialAddTokensMethod,
+            configuration = OfficialConfigStub(),
+            connectionType = OfficialConnectionTypeStub(),
+            profile = FakeProfile("Steve"),
+        ) as FakeProfile
+        assertEquals("Steve:official:MODERN", officialResult.name)
+
+        val ctdModeMethod = VelocityLoginCompatibilityProvider.resolvePlayerInfoForwardingModeMethod(
+            CtdConfigStub::class.java,
+        )
+        val ctdAddTokensMethod = VelocityLoginCompatibilityProvider.resolveAddGameProfileTokensMethod(
+            connectionTypeClass = CtdConnectionTypeStub::class.java,
+            forwardingModeClass = ctdModeMethod.returnType,
+            profileClass = FakeProfile::class.java,
+        )
+        val ctdResult = VelocityLoginCompatibilityProvider.invokeAddGameProfileTokensIfRequired(
+            forwardingModeMethod = ctdModeMethod,
+            addTokensMethod = ctdAddTokensMethod,
+            configuration = CtdConfigStub(),
+            connectionType = CtdConnectionTypeStub(),
+            profile = FakeProfile("Alex"),
+        ) as FakeProfile
+        assertEquals("Alex:ctd:MODERN", ctdResult.name)
+    }
+
+    @Test
+    fun `addGameProfileTokensIfRequired fails fast when enum types do not match`() {
+        val officialModeMethod = VelocityLoginCompatibilityProvider.resolvePlayerInfoForwardingModeMethod(
+            OfficialConfigStub::class.java,
+        )
+        assertFailsWith<UnsupportedOperationException> {
+            VelocityLoginCompatibilityProvider.resolveAddGameProfileTokensMethod(
+                connectionTypeClass = CtdConnectionTypeStub::class.java,
+                forwardingModeClass = officialModeMethod.returnType,
+                profileClass = FakeProfile::class.java,
+            )
+        }
+    }
+
     @Test
     fun `resolve fails fast for missing or incompatible methods`() {
         assertFailsWith<UnsupportedOperationException> {

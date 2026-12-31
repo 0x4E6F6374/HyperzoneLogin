@@ -22,7 +22,9 @@
 package icu.h2l.login.compat
 
 import com.velocitypowered.api.proxy.server.RegisteredServer
+import com.velocitypowered.api.util.GameProfile
 import com.velocitypowered.proxy.VelocityServer
+import com.velocitypowered.proxy.connection.ConnectionType
 import com.velocitypowered.proxy.connection.client.ConnectedPlayer
 import com.velocitypowered.proxy.connection.util.ConnectionRequestResults
 import com.velocitypowered.proxy.server.VelocityRegisteredServer
@@ -57,6 +59,12 @@ internal object VelocityLoginCompatibilityProvider {
     @Volatile
     private var cachedSuccessfulResultMethod: Method? = null
 
+    @Volatile
+    private var cachedForwardingModeMethod: Method? = null
+
+    @Volatile
+    private var cachedAddTokensMethod: Method? = null
+
     val current: VelocityLoginCompatibility = DispatchingVelocityLoginCompatibility
 
     /**
@@ -64,7 +72,118 @@ internal object VelocityLoginCompatibilityProvider {
      */
     fun verify(server: VelocityServer): VelocityLoginRuntimeMode {
         resolveConnectionRequestSuccessfulMethod()
+        val forwardingModeMethod = resolvePlayerInfoForwardingModeMethod(server.configuration.javaClass)
+        cachedForwardingModeMethod = forwardingModeMethod
+        cachedAddTokensMethod = resolveAddGameProfileTokensMethod(
+            connectionTypeClass = ConnectionType::class.java,
+            forwardingModeClass = forwardingModeMethod.returnType,
+        )
         return bindingFor(server).mode
+    }
+
+    /**
+     * 兼容调用 `ConnectionType.addGameProfileTokensIfRequired(GameProfile, PlayerInfoForwarding)`：
+     * - Official Velocity：`com.velocitypowered.proxy.config.PlayerInfoForwarding`；
+     * - Velocity-CTD：`com.velocitypowered.api.proxy.server.PlayerInfoForwarding`。
+     */
+    fun addGameProfileTokensIfRequired(
+        server: VelocityServer,
+        connectionType: ConnectionType,
+        profile: GameProfile,
+    ): GameProfile {
+        val configuration = server.configuration
+        val forwardingModeMethod = cachedForwardingModeMethod ?: synchronized(this) {
+            cachedForwardingModeMethod ?: resolvePlayerInfoForwardingModeMethod(configuration.javaClass).also {
+                cachedForwardingModeMethod = it
+            }
+        }
+        val addTokensMethod = cachedAddTokensMethod ?: synchronized(this) {
+            cachedAddTokensMethod ?: resolveAddGameProfileTokensMethod(
+                connectionTypeClass = ConnectionType::class.java,
+                forwardingModeClass = forwardingModeMethod.returnType,
+            ).also {
+                cachedAddTokensMethod = it
+            }
+        }
+        return invokeAddGameProfileTokensIfRequired(
+            forwardingModeMethod = forwardingModeMethod,
+            addTokensMethod = addTokensMethod,
+            configuration = configuration,
+            connectionType = connectionType,
+            profile = profile,
+        ) as GameProfile
+    }
+
+    internal fun resolvePlayerInfoForwardingModeMethod(configurationClass: Class<*>): Method {
+        val method = findRequiredInstanceMethod(
+            owner = configurationClass,
+            name = "getPlayerInfoForwardingMode",
+            parameterTypes = emptyArray(),
+            context = "Velocity login compatibility requires ${configurationClass.name}#getPlayerInfoForwardingMode()",
+        )
+        if (method.returnType == Void.TYPE || method.returnType.isPrimitive) {
+            throw UnsupportedOperationException(
+                "${configurationClass.name}#getPlayerInfoForwardingMode() returned unsupported type ${method.returnType.name}",
+            )
+        }
+        return method
+    }
+
+    internal fun resolveAddGameProfileTokensMethod(
+        connectionTypeClass: Class<*>,
+        forwardingModeClass: Class<*>,
+        profileClass: Class<*> = GameProfile::class.java,
+    ): Method {
+        val method = findRequiredInstanceMethod(
+            owner = connectionTypeClass,
+            name = "addGameProfileTokensIfRequired",
+            parameterTypes = arrayOf(profileClass, forwardingModeClass),
+            context = "Velocity login compatibility requires ${connectionTypeClass.name}#addGameProfileTokensIfRequired(${profileClass.simpleName}, ${forwardingModeClass.name})",
+        )
+        if (method.returnType != profileClass && !profileClass.isAssignableFrom(method.returnType)) {
+            throw UnsupportedOperationException(
+                "${connectionTypeClass.name}#addGameProfileTokensIfRequired returned unsupported type ${method.returnType.name}; expected ${profileClass.name}",
+            )
+        }
+        return method
+    }
+
+    internal fun invokeAddGameProfileTokensIfRequired(
+        forwardingModeMethod: Method,
+        addTokensMethod: Method,
+        configuration: Any,
+        connectionType: Any,
+        profile: Any,
+    ): Any {
+        val forwardingMode = try {
+            forwardingModeMethod.invoke(configuration)
+        } catch (ex: InvocationTargetException) {
+            throw unwrapOrWrap(ex, "Failed to invoke getPlayerInfoForwardingMode()")
+        } catch (ex: ReflectiveOperationException) {
+            throw IllegalStateException("Failed to invoke getPlayerInfoForwardingMode()", ex)
+        } ?: throw IllegalStateException(
+            "${forwardingModeMethod.declaringClass.name}#getPlayerInfoForwardingMode() returned null",
+        )
+
+        val result = try {
+            addTokensMethod.invoke(connectionType, profile, forwardingMode)
+        } catch (ex: InvocationTargetException) {
+            throw unwrapOrWrap(ex, "Failed to invoke addGameProfileTokensIfRequired")
+        } catch (ex: ReflectiveOperationException) {
+            throw IllegalStateException("Failed to invoke addGameProfileTokensIfRequired", ex)
+        }
+        return result ?: throw IllegalStateException(
+            "${addTokensMethod.declaringClass.name}#addGameProfileTokensIfRequired returned null",
+        )
+    }
+
+    private fun unwrapOrWrap(ex: InvocationTargetException, context: String): Throwable {
+        val cause = ex.targetException ?: ex
+        return if (cause is RuntimeException || cause is Error) {
+            cause
+        } else {
+            IllegalStateException(context, cause)
+        }
     }
 
     /**
